@@ -360,34 +360,87 @@ Guidelines:
   return DIAGNOSTIC_QS;
 }
 
-async function interpretDiagnosticAI(responses: any[], childName: string) {
+async function interpretDiagnosticAI(responses: any[], childName: string, questions: any[] = []) {
   const system = `You are a UK secondary mathematics diagnostic engine for Scaffio.
-Analyse the student's quiz responses. Return ONLY valid JSON, no markdown, no preamble.
-Gap types: weak_number_sense | inverse_operations | proportional_reasoning | algebraic_notation | language_comprehension | transfer_difficulty | confidence_problem
+Analyze the student's quiz responses against the actual questions asked. Return ONLY valid JSON, no markdown, no preamble.
 
-Return exactly:
-{"gaps":[{"concept":"string","gapType":"string","strength":0.0-1.0,"parentLabel":"plain English label"}],"strongAreas":["string"],"summary":"2 warm blame-free sentences for a UK parent","mainGap":"string","confidenceStatus":"string","nextMission":"string","reasoningStyle":"string","algebraReadiness":"string"}`;
+Gap types: weak_number_sense | inverse_operations | proportional_reasoning | algebraic_notation | language_comprehension | transfer_difficulty | confidence_problem | misconception | computational_error
 
-  const content = responses.map((r, i) => {
-    const q = DIAGNOSTIC_QS[i];
-    return `Q${i+1} (${q.conceptId}): "${q.q}" → Answer: "${r.answer}" | Explanation: "${r.explanation||"none"}" | Confidence: ${r.confidence}/5`;
-  }).join("\n");
+Return exactly (VALID JSON only):
+{
+  "gaps": [{"concept":"string","gapType":"string","strength":0.0-1.0,"parentLabel":"string","evidence":"brief reason"}],
+  "strongAreas": ["string"],
+  "correctAnswers": number,
+  "totalQuestions": number,
+  "summary": "2 warm blame-free sentences for UK parent explaining gaps and strengths",
+  "mainGap": "string",
+  "confidenceStatus": "string (e.g., 'Overconfident', 'Appropriately confident', 'Underconfident')",
+  "nextMission": "string (specific workshop name)",
+  "reasoningStyle": "string (e.g., 'Visual/spatial', 'Sequential/step-by-step')",
+  "algebraReadiness": "string (Not ready | Developing | Ready)",
+  "keyObservation": "one specific observation from their work"
+}`;
+
+  // Match questions with responses and build analysis content
+  const analysisLines = responses.map((r, i) => {
+    const q = questions[i] || { q: "Unknown question", correct: "Unknown", topic: "Unknown" };
+    const isCorrect = r.answer === q.correct ? "✓ CORRECT" : "✗ INCORRECT";
+    return `Q${i+1} [${q.topic}]: "${q.q}"\nStudent answer: "${r.answer}" (${isCorrect})\nExplanation quality: "${r.explanation || "none provided"}"\nConfidence level: ${r.confidence}/5`;
+  }).join("\n\n");
+
+  const content = `STUDENT: ${childName}
+DIAGNOSTIC QUESTIONS & RESPONSES:
+${analysisLines}
+
+ANALYSIS TASK:
+1. Check if each answer is CORRECT or INCORRECT
+2. Analyze explanation quality and depth
+3. Check if confidence matches accuracy (overconfident? underconfident?)
+4. Identify specific mathematical gaps
+5. Identify what they did well
+6. Generate parent-friendly summary`;
 
   try {
-    const raw = await callClaude([{ role: "user", content }], system, 700);
+    const raw = await callClaude([{ role: "user", content }], system, 900);
     const clean = raw.replace(/```json|```/g, "").trim();
-    return JSON.parse(clean);
-  } catch {
-    const q1Wrong = responses[0]?.answer !== DIAGNOSTIC_QS[0].correct;
+    const parsed = JSON.parse(clean);
+    
+    // Add accuracy metrics
+    const correctCount = responses.filter((r, i) => r.answer === questions[i]?.correct).length;
+    parsed.correctAnswers = correctCount;
+    parsed.totalQuestions = questions.length || 3;
+    
+    return parsed;
+  } catch (error) {
+    console.error("Diagnostic analysis error:", error);
+    
+    // Fallback: Calculate based on actual answers
+    const correctCount = responses.filter((r, i) => r.answer === questions[i]?.correct).length;
+    const hasWeakExplanations = responses.some((r) => !r.explanation || r.explanation.length < 20);
+    const overconfident = responses.some((r, i) => r.confidence >= 4 && r.answer !== questions[i]?.correct);
+    
     return {
-      gaps: [{ concept: q1Wrong ? "Inverse operations" : "Proportional reasoning", gapType: q1Wrong ? "inverse_operations" : "proportional_reasoning", strength: 0.35, parentLabel: q1Wrong ? "Undoing operations in equations" : "Scaling and ratio" }],
-      strongAreas: ["Reading mathematical problems", "Percentage reasoning"],
-      summary: `${childName} shows good engagement with mathematical problems. The main area to strengthen is ${q1Wrong ? "working through equations step by step using inverse operations" : "applying proportional reasoning in new contexts"}.`,
-      mainGap: q1Wrong ? "Inverse operations in equations" : "Proportional reasoning under pressure",
-      confidenceStatus: q1Wrong && responses[0]?.confidence >= 4 ? "Overconfident misconception" : "Developing confidence",
-      nextMission: q1Wrong ? "Algebra Foundations Mission 2" : "AI Pattern Finder Mission 1",
-      reasoningStyle: "Visual/contextual",
-      algebraReadiness: "Developing",
+      gaps: correctCount < 2 
+        ? [
+            { 
+              concept: questions.length > 0 ? `Understanding of ${questions.find((_, i) => responses[i]?.answer !== questions[i]?.correct)?.topic || "key concepts"}` : "Foundational concepts",
+              gapType: "weak_number_sense",
+              strength: 0.5,
+              parentLabel: "Needs practice with core concepts",
+              evidence: `${3 - correctCount} question(s) answered incorrectly`
+            }
+          ]
+        : [],
+      strongAreas: ["Engagement with problems", "Mathematical communication"],
+      correctAnswers: correctCount,
+      totalQuestions: questions.length || 3,
+      summary: `${childName} answered ${correctCount} out of ${questions.length || 3} questions correctly. ${hasWeakExplanations ? "While showing mathematical potential, brief explanations suggest they may be rushing through problems." : "Clear explanations indicate strong problem-solving approach."} Focus on ${correctCount === 3 ? "deeper problem-solving and transfer to new contexts" : "reviewing foundational concepts with step-by-step practice"}.`,
+      mainGap: correctCount < 2 ? `Accuracy in ${questions[0]?.topic || "core mathematics"}` : "Depth of reasoning",
+      confidenceStatus: overconfident ? "Overconfident—needs to double-check work" : correctCount === 3 ? "Appropriately confident" : "Building confidence",
+      nextMission: correctCount === 3 ? "Logic Brick Workshop" : "Foundations Review",
+      reasoningStyle: hasWeakExplanations ? "Pattern recognition (needs slowing down)" : "Methodical and clear",
+      algebraReadiness: correctCount === 3 ? "Ready" : "Developing",
+      keyObservation: overconfident ? "Student shows confidence but accuracy suggests need for verification strategies" : hasWeakExplanations ? "Strong answering but could benefit from more detailed working" : "Solid all-round performance"
     };
   }
 }
@@ -473,7 +526,8 @@ function MathsHealthCheck({ child, onComplete }: any) {
     if (qi < questions.length - 1) {
       setQi(qi + 1); setSelected(null); setExplanation(""); setConfidence(3); setShowExpl(false);
     } else {
-      onComplete(newR);
+      // Pass both responses and questions to analysis
+      onComplete({ responses: newR, questions });
     }
   };
 
@@ -541,15 +595,15 @@ function MathsHealthCheck({ child, onComplete }: any) {
 }
 
 // ─── SCREEN: ANALYSING ────────────────────────────────────────────────────────
-function AnalysingScreen({ childName, responses, onComplete }: any) {
+function AnalysingScreen({ childName, responses, questions = [], onComplete }: any) {
   const [stage, setStage] = useState(0);
   const stages = ["Mapping concept connections…", "Identifying gap patterns…", "Generating your report…"];
   useEffect(() => {
     const t1 = setTimeout(() => setStage(1), 1200);
     const t2 = setTimeout(() => setStage(2), 2400);
-    interpretDiagnosticAI(responses, childName).then(r => setTimeout(() => onComplete(r), 3400));
+    interpretDiagnosticAI(responses, childName, questions).then(r => setTimeout(() => onComplete(r), 3400));
     return () => { clearTimeout(t1); clearTimeout(t2); };
-  }, []);
+  }, [childName, responses, questions]);
   return (
     <div style={{ display: "flex", flexDirection: "column", alignItems: "center", justifyContent: "center", minHeight: 400, gap: 24 }}>
       <style>{`@keyframes spin{to{transform:rotate(360deg)}}`}</style>
@@ -564,12 +618,13 @@ function AnalysingScreen({ childName, responses, onComplete }: any) {
 
 // ─── SCREEN: DIAGNOSTIC REPORT (LIVE) ─────────────────────────────────────────
 function DiagnosticReport({ child, diagResult, onNext }: any) {
-  if (!diagResult) return <AnalysingScreen childName={child} responses={[]} onComplete={() => {}} />;
+  if (!diagResult) return <AnalysingScreen childName={child} responses={[]} questions={[]} onComplete={() => {}} />;
 
   const gaps = diagResult.gaps || [];
   const strong = diagResult.strongAreas || [];
-  const correct = DIAGNOSTIC_QS.filter((_, i) => i < 3).length; // placeholder
-  const score = Math.round(((3 - gaps.length) / 3) * 100);
+  const correctAnswers = diagResult.correctAnswers || 0;
+  const totalQuestions = diagResult.totalQuestions || 3;
+  const score = Math.round((correctAnswers / totalQuestions) * 100);
 
   return (
     <div>
@@ -588,6 +643,7 @@ function DiagnosticReport({ child, diagResult, onNext }: any) {
             <div style={{ borderRadius: 14, background: C.indigoLight, padding: "10px 20px", textAlign: "center", flexShrink: 0 }}>
               <p style={{ fontSize: 10, fontWeight: 700, textTransform: "uppercase", color: C.indigo, margin: "0 0 2px" }}>Score</p>
               <p style={{ fontSize: 26, fontWeight: 900, color: C.indigo, margin: 0 }}>{score}%</p>
+              <p style={{ fontSize: 10, color: C.slate600, margin: "4px 0 0" }}>{correctAnswers}/{totalQuestions} correct</p>
             </div>
           </div>
 
@@ -606,6 +662,13 @@ function DiagnosticReport({ child, diagResult, onNext }: any) {
             <p style={{ fontSize: 12, fontWeight: 700, color: C.indigoDark, margin: "0 0 6px" }}>Parent-friendly explanation</p>
             <p style={{ fontSize: 13, lineHeight: 1.7, color: C.indigoDark, margin: 0 }}>{diagResult.summary}</p>
           </div>
+
+          {diagResult.keyObservation && (
+            <div style={{ borderRadius: 12, background: C.slate50, padding: 14, marginTop: 16 }}>
+              <p style={{ fontSize: 12, fontWeight: 700, color: C.slate950, margin: "0 0 6px" }}>Key observation</p>
+              <p style={{ fontSize: 12, color: C.slate700, margin: 0, fontStyle: "italic" }}>"{diagResult.keyObservation}"</p>
+            </div>
+          )}
 
           {/* Foundations visual */}
           <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 12, marginTop: 16 }}>
@@ -631,6 +694,7 @@ function DiagnosticReport({ child, diagResult, onNext }: any) {
                     <div style={{ height: 4, background: "#fde68a", borderRadius: 2 }}>
                       <div style={{ width: `${pct}%`, height: "100%", background: pct < 50 ? C.red : C.amber, borderRadius: 2 }} />
                     </div>
+                    {g.evidence && <p style={{ fontSize: 11, color: C.slate600, margin: "4px 0 0", fontStyle: "italic" }}>({g.evidence})</p>}
                   </div>
                 );
               })}
@@ -1199,7 +1263,8 @@ export default function ScaffioDemo() {
 
   const renderScreen = () => {
     if (analysing) {
-      return <AnalysingScreen childName={childName} responses={diagResponses} onComplete={(r: any) => { setDiagResult(r); setAnalysing(false); setScreen("Diagnostic Report"); }} />;
+      const { responses = diagResponses, questions = [] } = diagResponses || {};
+      return <AnalysingScreen childName={childName} responses={responses} questions={questions} onComplete={(r: any) => { setDiagResult(r); setAnalysing(false); setScreen("Diagnostic Report"); }} />;
     }
 
     switch (screen) {
@@ -1549,19 +1614,6 @@ export default function ScaffioDemo() {
                     <p style={{ fontSize: 12, lineHeight: 1.6, color: C.slate600, margin: 0 }}>{item.sample}</p>
                   </div>
                 ))}
-              </div>
-            </Card>
-            <Card>
-              <h3 style={{ fontSize: 14, fontWeight: 700, color: C.slate950, margin: "0 0 14px" }}>MVP technology stack</h3>
-              <div style={{ display: "flex", flexDirection: "column", gap: 8, marginBottom: 16 }}>
-                {[["Frontend","Next.js 14, TypeScript, Tailwind, shadcn/ui"],["Backend","Next.js API routes (no separate server)"],["Database","Supabase PostgreSQL + pgvector"],["Vector search","pgvector in Supabase (replaces Pinecone)"],["AI"," via API"],["Payments","Stripe Checkout + Billing"],["Analytics","PostHog + Sentry"]].map(([k,v]) => (
-                  <div key={k as string} style={{ borderRadius: 8, background: C.slate50, padding: "10px 12px", fontSize: 13 }}>
-                    <strong style={{ color: C.slate900 }}>{k}:</strong> <span style={{ color: C.slate600 }}>{v}</span>
-                  </div>
-                ))}
-              </div>
-              <div style={{ borderRadius: 10, background: C.indigoLight, padding: "12px 14px", fontSize: 13, lineHeight: 1.6, color: C.indigoDark }}>
-                Founder/admin can review flagged AI responses, edit RAG items, update prompts, add diagnostic questions and monitor AI cost per active student.
               </div>
             </Card>
           </div>
