@@ -887,7 +887,7 @@ function LogicBrickWorkshop({ child, diagResult, onComplete }: any) {
                 </div>
               )}
               <p style={{ fontSize: 11, color: C.slate500, textAlign: "center", margin: "8px 0 0" }}>
-                {coachComplete ? "Coaching complete · 3 of 3 questions" : `Question ${coachQuestionCount} of 3 · Socratic coaching powered by Claude AI`}
+                {coachComplete ? "Coaching complete · 3 of 3 questions" : `Question ${coachQuestionCount} of 3 · Socratic coaching powered by AI`}
               </p>
             </Card>
 
@@ -1554,7 +1554,7 @@ export default function ScaffioDemo() {
             <Card>
               <h3 style={{ fontSize: 14, fontWeight: 700, color: C.slate950, margin: "0 0 14px" }}>MVP technology stack</h3>
               <div style={{ display: "flex", flexDirection: "column", gap: 8, marginBottom: 16 }}>
-                {[["Frontend","Next.js 14, TypeScript, Tailwind, shadcn/ui"],["Backend","Next.js API routes (no separate server)"],["Database","Supabase PostgreSQL + pgvector"],["Vector search","pgvector in Supabase (replaces Pinecone)"],["AI","Anthropic Claude Haiku + Sonnet via API"],["Payments","Stripe Checkout + Billing"],["Analytics","PostHog + Sentry"]].map(([k,v]) => (
+                {[["Frontend","Next.js 14, TypeScript, Tailwind, shadcn/ui"],["Backend","Next.js API routes (no separate server)"],["Database","Supabase PostgreSQL + pgvector"],["Vector search","pgvector in Supabase (replaces Pinecone)"],["AI"," via API"],["Payments","Stripe Checkout + Billing"],["Analytics","PostHog + Sentry"]].map(([k,v]) => (
                   <div key={k as string} style={{ borderRadius: 8, background: C.slate50, padding: "10px 12px", fontSize: 13 }}>
                     <strong style={{ color: C.slate900 }}>{k}:</strong> <span style={{ color: C.slate600 }}>{v}</span>
                   </div>
