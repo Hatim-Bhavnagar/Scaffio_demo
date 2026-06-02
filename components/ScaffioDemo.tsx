@@ -299,6 +299,67 @@ async function callClaude(messages: any[], system: string, maxTokens = 400, mode
   } catch { return ""; }
 }
 
+// ─── DYNAMIC QUESTION GENERATION ───────────────────────────────────────────
+async function generateDynamicDiagnosticQuestions(child: any): Promise<any[]> {
+  const year = child.yearGroup || "8";
+  const concerns = child.concerns?.join(", ") || "general maths";
+  const interests = child.interests?.join(", ") || "general";
+
+  const system = `You are a UK secondary maths educator creating personalized diagnostic questions.
+Generate 3 diagnostic questions ONLY as valid JSON array, no markdown, no preamble.
+
+Student Profile:
+- Year: ${year}
+- Concerns: ${concerns}
+- Interests: ${interests}
+
+Return ONLY this JSON structure (exactly):
+[
+  {
+    "id": 1,
+    "topic": "string",
+    "q": "question text",
+    "options": ["option1", "option2", "option3", "option4"],
+    "correct": "correct option",
+    "explanation_prompt": "prompt asking how they solved it",
+    "concept": "concept name",
+    "realWorldContext": "brief real-world connection"
+  },
+  ...
+]
+
+Guidelines:
+- Make questions relevant to their interests (${interests})
+- Address their concerns (${concerns})
+- Year ${year} difficulty level
+- Include real-world contexts when possible
+- Different topics: algebra, ratio/proportion, percentages/data
+- Each needs 4 options with one correct answer`;
+
+  const messages = [
+    { role: "user", content: "Generate 3 personalized maths diagnostic questions for this student." }
+  ];
+
+  try {
+    const response = await callClaude(messages, system, 800, "claude-haiku-4-5-20251001");
+    // Clean response - remove markdown code blocks if present
+    const cleaned = response
+      .replace(/```json\n?/g, '')
+      .replace(/```\n?/g, '')
+      .trim();
+    const questions = JSON.parse(cleaned);
+    
+    if (Array.isArray(questions) && questions.length === 3) {
+      return questions;
+    }
+  } catch (e) {
+    console.error("Failed to generate questions:", e);
+  }
+  
+  // Fallback to default questions if generation fails
+  return DIAGNOSTIC_QS;
+}
+
 async function interpretDiagnosticAI(responses: any[], childName: string) {
   const system = `You are a UK secondary mathematics diagnostic engine for Scaffio.
 Analyse the student's quiz responses. Return ONLY valid JSON, no markdown, no preamble.
@@ -361,15 +422,55 @@ function MathsHealthCheck({ child, onComplete }: any) {
   const [explanation, setExplanation] = useState("");
   const [confidence, setConfidence] = useState(3);
   const [showExpl, setShowExpl] = useState(false);
+  const [questions, setQuestions] = useState<any[]>([]);
+  const [loading, setLoading] = useState(true);
+  const [generating, setGenerating] = useState(false);
 
-  const q = DIAGNOSTIC_QS[qi];
-  const progress = (qi / DIAGNOSTIC_QS.length) * 100;
+  // Load dynamic questions when component mounts
+  useEffect(() => {
+    const loadQuestions = async () => {
+      setGenerating(true);
+      const dynamicQuestions = await generateDynamicDiagnosticQuestions(child);
+      setQuestions(dynamicQuestions);
+      setLoading(false);
+      setGenerating(false);
+    };
+    loadQuestions();
+  }, [child]);
+
+  if (loading || questions.length === 0) {
+    return (
+      <div>
+        <SectionTitle
+          eyebrow="Step 3"
+          title="Maths Health Check"
+          subtitle="Generating personalized diagnostic questions for you…"
+        />
+        <Card style={{ marginTop: 20, textAlign: "center", minHeight: 200, display: "flex", flexDirection: "column", alignItems: "center", justifyContent: "center" }}>
+          <div style={{ fontSize: 24, marginBottom: 16 }}>✨</div>
+          <h4 style={{ fontSize: 16, fontWeight: 700, color: C.slate950, margin: "0 0 10px" }}>Creating your diagnostic</h4>
+          <p style={{ fontSize: 13, color: C.slate600, margin: 0, lineHeight: 1.6, maxWidth: 400 }}>
+            {generating 
+              ? "Our AI is generating 3 personalized maths questions based on your interests and concerns…"
+              : "Loading your diagnostic questions…"}
+          </p>
+          <div style={{ marginTop: 20 }}>
+            <div style={{ width: 40, height: 40, borderRadius: "50%", border: `3px solid ${C.indigoLight}`, borderTopColor: C.indigo, animation: "spin 0.6s linear infinite" }} />
+          </div>
+          <style>{`@keyframes spin { to { transform: rotate(360deg); } }`}</style>
+        </Card>
+      </div>
+    );
+  }
+
+  const q = questions[qi];
+  const progress = (qi / questions.length) * 100;
   const canProceed = selected !== null && showExpl && explanation.trim().length > 5;
 
   const handleNext = () => {
     const newR = [...responses, { answer: selected, explanation, confidence }];
     setResponses(newR);
-    if (qi < DIAGNOSTIC_QS.length - 1) {
+    if (qi < questions.length - 1) {
       setQi(qi + 1); setSelected(null); setExplanation(""); setConfidence(3); setShowExpl(false);
     } else {
       onComplete(newR);
@@ -381,18 +482,21 @@ function MathsHealthCheck({ child, onComplete }: any) {
       <SectionTitle
         eyebrow="Step 3"
         title="Maths Health Check"
-        subtitle="This live diagnostic captures answer, explanation quality, confidence and misconception signals — all passed to the AI diagnostic engine."
+        subtitle="This personalized diagnostic captures answer, explanation quality, confidence and misconception signals — all passed to the AI diagnostic engine."
       />
       <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", marginBottom: 12, fontSize: 13, color: C.slate600 }}>
-        <span>Question {qi + 1} of {DIAGNOSTIC_QS.length} · {q.topic}</span>
-        <span style={{ fontSize: 11, background: C.indigoLight, color: C.indigo, padding: "2px 10px", borderRadius: 8, fontWeight: 600 }}>Live AI diagnostic</span>
+        <span>Question {qi + 1} of {questions.length} · {q.topic}</span>
+        <span style={{ fontSize: 11, background: C.indigoLight, color: C.indigo, padding: "2px 10px", borderRadius: 8, fontWeight: 600 }}>🤖 AI-Generated & Personalized</span>
       </div>
       <ProgressBar value={progress} />
 
       <Card style={{ marginTop: 20 }}>
-        <h3 style={{ fontSize: 18, fontWeight: 700, color: C.slate950, margin: "0 0 20px", lineHeight: 1.4 }}>{q.q}</h3>
+        <h3 style={{ fontSize: 18, fontWeight: 700, color: C.slate950, margin: "0 0 6px", lineHeight: 1.4 }}>{q.q}</h3>
+        {q.realWorldContext && (
+          <p style={{ fontSize: 12, color: C.slate600, margin: "0 0 16px", fontStyle: "italic" }}>💡 Real-world context: {q.realWorldContext}</p>
+        )}
         <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 10 }}>
-          {q.options.map((opt) => (
+          {q.options.map((opt: string) => (
             <button key={opt} onClick={() => { setSelected(opt); setShowExpl(true); }}
               style={{ borderRadius: 12, border: `1.5px solid ${selected === opt ? C.indigo : C.border}`, padding: "13px 16px", background: selected === opt ? C.indigoLight : C.white, color: selected === opt ? C.indigo : C.slate700, fontWeight: selected === opt ? 700 : 500, fontSize: 14, cursor: "pointer", textAlign: "left", transition: "all 0.15s", fontFamily: "inherit" }}>
               {opt}
@@ -426,7 +530,7 @@ function MathsHealthCheck({ child, onComplete }: any) {
 
         <div style={{ marginTop: 20, display: "flex", justifyContent: "space-between" }}>
           <Button variant="secondary" disabled={qi === 0} onClick={() => { setQi(Math.max(0, qi-1)); setSelected(null); setExplanation(""); setShowExpl(false); }}>Previous</Button>
-          {qi < DIAGNOSTIC_QS.length - 1
+          {qi < questions.length - 1
             ? <Button disabled={!canProceed} onClick={handleNext}>Next question</Button>
             : <Button variant="success" disabled={!canProceed} onClick={handleNext}>Generate diagnostic report →</Button>
           }
